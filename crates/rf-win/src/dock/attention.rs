@@ -36,6 +36,30 @@ static STARTED: OnceLock<()> = OnceLock::new();
 static NOTIFY: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 /// Turned on while the dock hides Explorer's taskbar (see [`suppress_min_rect`]).
 static SUPPRESS_MIN_RECT: AtomicBool = AtomicBool::new(false);
+/// Turned on while the dock hides Explorer's taskbar so `HSHELL_GETMINRECT` can target the Dock icon instead of the hidden taskbar.
+static TASKBAR_HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// Routing decision for `HSHELL_GETMINRECT` while Explorer owns the shell window. Pure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MinRectAction {
+    /// Custom animation owns this window or flight is suppressed: write `[0; 4]` and return `TRUE`.
+    Suppress,
+    /// Taskbar is hidden and flight is kept: redirect to the Dock icon rectangle from `MIN_TARGETS`.
+    RedirectToDock,
+    /// Taskbar is visible: leave the answer to Explorer.
+    PassToExplorer,
+}
+
+/// Decides how the beside-Explorer shell hook handles `HSHELL_GETMINRECT`. Pure.
+pub fn decide_min_rect(owned_by_anim: bool, suppress_flight: bool, taskbar_hidden: bool) -> MinRectAction {
+    if owned_by_anim || suppress_flight {
+        MinRectAction::Suppress
+    } else if taskbar_hidden {
+        MinRectAction::RedirectToDock
+    } else {
+        MinRectAction::PassToExplorer
+    }
+}
 
 /// What one shell message does to the set of windows that want attention; `true` when the set changed. `foreground` is the window in
 /// front when the message came: a window that flashes while it is in front is already seen.
@@ -72,6 +96,12 @@ pub fn any_wanting() -> bool {
 /// instead of flying the window to a button nobody can see. False: Explorer's own answer is used again.
 pub fn suppress_min_rect(on: bool) {
     SUPPRESS_MIN_RECT.store(on, Ordering::Relaxed);
+}
+
+/// Records whether the dock is currently hiding Explorer's taskbar. When `true` (and `suppress_min_rect` is `false`),
+/// `HSHELL_GETMINRECT` redirects Windows' native minimize flight to the Dock icon instead of the hidden taskbar button.
+pub fn set_taskbar_hidden(on: bool) {
+    TASKBAR_HIDDEN.store(on, Ordering::Relaxed);
 }
 
 /// Starts listening (once per process; later calls do nothing). `changed` is called on the listener's thread whenever a window starts
@@ -129,15 +159,27 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
     if msg != message_id() {
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
     }
-    if wp.0 == HSHELL_GETMINRECT && SUPPRESS_MIN_RECT.load(Ordering::Relaxed) && shell_now() == Shell::Explorer {
-        // Explorer's taskbar is hidden: the rectangle Windows would use is the hidden button's place. Writing an empty
-        // 16-bit rectangle (`SMALL_RECT`, not a 32-bit `RECT` — see `shellhook::ShellHookMinRect`) and returning TRUE
-        // makes Windows drop the flight cleanly on every monitor instead of flying to the hidden button or, at negative X
-        // coordinates, to the top edge of the screen.
-        unsafe {
-            crate::shellhost::shellhook::write_min_rect(lp.0, [0; 4]);
+    if wp.0 == HSHELL_GETMINRECT && shell_now() == Shell::Explorer {
+        let owned = unsafe { crate::shellhost::shellhook::min_rect_window(lp.0) }
+            .is_some_and(crate::dock::min_anim::owns_window);
+        match decide_min_rect(owned, SUPPRESS_MIN_RECT.load(Ordering::Relaxed), TASKBAR_HIDDEN.load(Ordering::Relaxed)) {
+            MinRectAction::Suppress => {
+                // Explorer's taskbar is hidden or custom animation owns the flight: writing an empty 16-bit rectangle
+                // (`SMALL_RECT`, not a 32-bit `RECT` — see `shellhook::ShellHookMinRect`) and returning TRUE makes Windows
+                // drop its native flight cleanly on every monitor.
+                unsafe {
+                    crate::shellhost::shellhook::write_min_rect(lp.0, [0; 4]);
+                }
+                return LRESULT(1);
+            }
+            MinRectAction::RedirectToDock => {
+                // Redirect Windows' native minimize flight to the Dock icon instead of the hidden taskbar button.
+                if unsafe { crate::shellhost::shellhook::answer_min_rect(lp.0) } {
+                    return LRESULT(1);
+                }
+            }
+            MinRectAction::PassToExplorer => {}
         }
-        return LRESULT(1);
     }
     let front = unsafe { GetForegroundWindow() }.0 as isize;
     let changed = {
@@ -173,5 +215,14 @@ mod tests {
         apply(&mut s, HSHELL_FLASH, 11, 99);
         assert!(apply(&mut s, HSHELL_WINDOWDESTROYED, 11, 99), "a closed window wants nothing");
         assert!(!apply(&mut s, HSHELL_FLASH, 0, 99), "no window, no dot");
+    }
+
+    #[test]
+    fn min_rect_routing_prefers_anim_suppression_then_dock_redirect() {
+        assert_eq!(decide_min_rect(true, false, false), MinRectAction::Suppress);
+        assert_eq!(decide_min_rect(true, false, true), MinRectAction::Suppress);
+        assert_eq!(decide_min_rect(false, true, true), MinRectAction::Suppress);
+        assert_eq!(decide_min_rect(false, false, true), MinRectAction::RedirectToDock);
+        assert_eq!(decide_min_rect(false, false, false), MinRectAction::PassToExplorer);
     }
 }

@@ -208,6 +208,9 @@ pub fn activate(hwnd: isize) {
             return;
         }
         let minimized = IsIconic(h).as_bool();
+        if minimized && super::min_anim::restore_window(hwnd) {
+            return;
+        }
         // Issue 2086: no animation for the restore where it never gets on the screen (`restore_without_animation`)
         let shell = crate::shellhost::mode::detect() == crate::shellhost::ShellMode::Shell;
         let disabled = minimized && restore_without_animation(shell, crate::osver::is_win11()) && disable_transitions(h, true);
@@ -246,6 +249,9 @@ fn wait_restored(h: HWND, limit: std::time::Duration) {
 
 /// Minimises a task window, without waiting for it.
 pub fn minimize(hwnd: isize) {
+    if super::min_anim::minimize_window(hwnd) {
+        return;
+    }
     unsafe {
         let _ = ShowWindowAsync(HWND(hwnd as *mut _), SW_MINIMIZE);
     }

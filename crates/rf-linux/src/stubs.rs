@@ -552,6 +552,22 @@ pub mod dock {
         }
         pub fn is_cancelled(_e: &anyhow::Error) -> bool { false }
     }
+    pub mod attention {
+        pub fn set_taskbar_hidden(_on: bool) {}
+    }
+
+    pub mod min_anim {
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub enum Style {
+            #[default]
+            Off,
+            Genie,
+            Scale,
+        }
+        pub fn configure(_style: Style, _edge: super::layout::DockEdge) {}
+        pub fn owns_window(_hwnd: isize) -> bool { false }
+    }
+
     pub mod dragkeys {
         pub fn escape_down() -> bool { false }
     }
