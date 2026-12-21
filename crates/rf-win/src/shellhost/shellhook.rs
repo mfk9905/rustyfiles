@@ -140,9 +140,42 @@ pub fn min_target(all: &[(u32, Vec<(isize, [i32; 4])>)], hwnd: isize, on_windows
     Some(found.find(|r| on_windows_monitor(r)).unwrap_or(first))
 }
 
+/// Reads the target window handle from the `lParam` buffer of `HSHELL_GETMINRECT`.
+///
+/// # Safety
+/// When non-zero, `lp` must point to the buffer Windows passed in `lParam` of an `HSHELL_GETMINRECT` shell-hook message.
+pub(crate) unsafe fn min_rect_window(lp: isize) -> Option<isize> {
+    if lp == 0 {
+        return None;
+    }
+    unsafe {
+        let info = &*(lp as *const ShellHookMinRect);
+        Some(info.hwnd.0 as isize)
+    }
+}
+
+/// Returns the Dock icon rectangle (`[left, top, right, bottom]` in screen device px) that `hwnd` should minimize to on its
+/// monitor. Returns `[0; 4]` while the Dock is hidden/away (auto-hide or fullscreen), or `None` when no island lists `hwnd`.
+pub fn min_target_for(hwnd: isize) -> Option<[i32; 4]> {
+    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromWindow};
+    let mon = unsafe { MonitorFromWindow(HWND(hwnd as *mut _), MONITOR_DEFAULTTONEAREST) };
+    let same = |r: &[i32; 4]| {
+        if *r == [0; 4] {
+            return false;
+        }
+        unsafe { MonitorFromPoint(POINT { x: (r[0] + r[2]) / 2, y: (r[1] + r[3]) / 2 }, MONITOR_DEFAULTTONEAREST) == mon }
+    };
+    let all = MIN_TARGETS.lock().unwrap_or_else(|p| p.into_inner());
+    min_target(&all, hwnd, &same)
+}
+
 /// Answers `HSHELL_GETMINRECT`: fills the 16-bit rectangle in and says so. `false`: not a window of ours to place (Windows does
 /// as it would alone).
-unsafe fn answer_min_rect(lp: isize) -> bool {
+///
+/// # Safety
+/// When non-zero, `lp` must point to the buffer Windows passed in `lParam` of an `HSHELL_GETMINRECT` shell-hook message.
+pub(crate) unsafe fn answer_min_rect(lp: isize) -> bool {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromWindow};
     if lp == 0 {
@@ -150,6 +183,10 @@ unsafe fn answer_min_rect(lp: isize) -> bool {
     }
     unsafe {
         let info = &mut *(lp as *mut ShellHookMinRect);
+        if crate::dock::min_anim::owns_window(info.hwnd.0 as isize) {
+            info.rc = [0; 4];
+            return true;
+        }
         let mon = MonitorFromWindow(info.hwnd, MONITOR_DEFAULTTONEAREST);
         let same = |r: &[i32; 4]| MonitorFromPoint(POINT { x: (r[0] + r[2]) / 2, y: (r[1] + r[3]) / 2 }, MONITOR_DEFAULTTONEAREST) == mon;
         let all = MIN_TARGETS.lock().unwrap_or_else(|p| p.into_inner());

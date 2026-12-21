@@ -370,6 +370,16 @@ pub enum DockMagnify {
     Full,
 }
 
+/// Custom macOS-style minimize and restore animation into the Dock icon.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockMinimizeAnim {
+    #[default]
+    Off,
+    Genie,
+    Scale,
+}
+
 /// Backdrop strip behind the Dock in the reserved screen band while a maximised window is on that monitor (or always when `dock_backdrop_always` is on; issue 984).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -2309,6 +2319,8 @@ pub struct Settings {
     /// (off: the dock's shell hook drops that flight, as since 1.1.6; Discord, 2026-12-10: "app windows lose their transitions").
     /// See `shell/taskbar_hide.rs`.
     pub dock_minimize_flight: bool,
+    /// Custom macOS-style minimize and restore animation into the Dock icon (off by default).
+    pub dock_minimize_anim: DockMinimizeAnim,
     /// Every screen snip is also saved to Pictures\Screenshots without asking (off: it is only copied to the clipboard, and the
     /// notice's Kaydet button saves it by hand). See `snip/`.
     pub snip_autosave: bool,
@@ -2863,6 +2875,7 @@ impl Default for Settings {
             shell_volume_keys: true,
             // on by default since 1.3.2 (the user, 2026-12-19: windows should keep their minimize motion; a genie into the Dock comes as a choice)
             dock_minimize_flight: true,
+            dock_minimize_anim: DockMinimizeAnim::Off,
             snip_autosave: false,
             snip_sound: true,
             dock_one_switch: false,
@@ -3560,4 +3573,24 @@ pub fn app_dir() -> Option<std::path::PathBuf> {
         return Some(d);
     }
     dirs::config_dir().map(|d| d.join("rustyfiles"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DockMinimizeAnim, Settings};
+
+    #[test]
+    fn dock_minimize_anim_defaults_off_and_roundtrips_serde() {
+        assert_eq!(Settings::default().dock_minimize_anim, DockMinimizeAnim::Off);
+        for (val, expected) in [
+            (DockMinimizeAnim::Off, "\"off\""),
+            (DockMinimizeAnim::Genie, "\"genie\""),
+            (DockMinimizeAnim::Scale, "\"scale\""),
+        ] {
+            let json = serde_json::to_string(&val).unwrap();
+            assert_eq!(json, expected);
+            let back: DockMinimizeAnim = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, val);
+        }
+    }
 }

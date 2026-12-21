@@ -229,7 +229,8 @@ fn start(cx: &mut App) {
             cx.set_global(Hiding { hider, fully_hidden });
             crate::dock::parts_status::note(Part::Taskbar, None);
             // while the taskbar is hidden, Explorer's answer points at a button nobody can see: the dock's shell
-            // hook drops the native flight instead, unless Settings › Dock keeps it (`dock_minimize_flight`)
+            // hook redirects the native flight to the Dock icon when kept (`dock_minimize_flight`), or drops it otherwise
+            rf_win::dock::attention::set_taskbar_hidden(true);
             rf_win::dock::attention::suppress_min_rect(!keeps_flight(cx));
         }
         Err(e) => {
@@ -261,6 +262,7 @@ pub fn fault(cx: &App) -> Option<taskbar_hide::Fault> {
 fn turn_off(cx: &mut App) {
     crate::dock::parts_status::note(Part::Taskbar, None);
     // the taskbar is coming back: Explorer's answer is the right one again
+    rf_win::dock::attention::set_taskbar_hidden(false);
     rf_win::dock::attention::suppress_min_rect(false);
     let Hiding { hider, .. } = cx.remove_global::<Hiding>();
     hider.set_wanted(false);
@@ -294,6 +296,7 @@ pub fn release_autohide_now() {
 /// at most; what it did not finish is the guard's to finish.
 pub fn stop(cx: &mut App) {
     // (also when the hide was already turned off, so that a hook left answering TRUE does not outlive the hide)
+    rf_win::dock::attention::set_taskbar_hidden(false);
     rf_win::dock::attention::suppress_min_rect(false);
     if !cx.has_global::<Hiding>() {
         return;

@@ -140,6 +140,8 @@ pub struct Prefs {
     pub edge_gap: u8,
     /// How much the middle island icons grow under the pointer. Kept here so a change redraws them at once (issue 2431).
     pub magnify: crate::settings::DockMagnify,
+    /// Custom macOS-style Genie / Scale minimize and restore animation.
+    pub minimize_anim: crate::settings::DockMinimizeAnim,
     /// The Dock's text colour (`dock_text_color`, 0xRRGGBB; `None`: the look's own). A change draws the islands again.
     pub text_color: Option<u32>,
 }
@@ -187,6 +189,7 @@ impl Prefs {
             radius: s.dock_corner_radius,
             edge_gap: s.dock_edge_gap,
             magnify: s.dock_magnify,
+            minimize_anim: s.dock_minimize_anim,
             // (what is not a colour, as a hand-edited "white", is the look's own colour)
             text_color: rf_win::accent::parse_hex(&s.dock_text_color),
         }
@@ -225,6 +228,7 @@ pub struct Changes {
     pub autohide: bool,
     pub opaque: bool,
     pub magnify: bool,
+    pub minimize_anim: bool,
     pub opacity: bool,
     /// The edge the dock stands at changed: the secondary docks' geometry and bands must be refreshed BEFORE the layout
     /// (they are placed from their cached monitor and the bands they were told at the old edge; a layout that runs first
@@ -247,6 +251,7 @@ pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
         autohide: old.autohide != new.autohide,
         opaque: old.effective_plain() != new.effective_plain(),
         magnify: old.magnify != new.magnify,
+        minimize_anim: old.minimize_anim != new.minimize_anim || old.position != new.position,
         opacity: old.opacity != new.opacity,
         position: old.position != new.position,
     }
@@ -2665,6 +2670,9 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     super::look::set_follows_app_theme(new.app_theme);
     super::look::set_popup_no_glass(new.popup_no_glass);
     super::look::set_text_color(new.text_color);
+    if ch.minimize_anim {
+        configure_min_anim(&new);
+    }
     host.prefs = new.clone();
     let left = host.home().left.clone();
     if popup_changed {
@@ -2903,6 +2911,7 @@ pub fn shutdown(cx: &mut App) {
     super::thin::shutdown(cx);
     super::lang_hint::shutdown(cx);
     super::panel::shutdown(cx);
+    rf_win::dock::min_anim::configure(rf_win::dock::min_anim::Style::Off, DockEdge::Bottom);
     rf_win::dock::system::watch_all_monitors(false);
     host.secondary_watch = None;
     for dock in &mut host.docks {
@@ -2913,6 +2922,16 @@ pub fn shutdown(cx: &mut App) {
     drop(host);
     log::info!("dock: stopped");
     cx.quit();
+}
+
+/// Applies the configured macOS-style minimize/restore animation style and Dock edge.
+fn configure_min_anim(prefs: &Prefs) {
+    let style = match prefs.minimize_anim {
+        crate::settings::DockMinimizeAnim::Off => rf_win::dock::min_anim::Style::Off,
+        crate::settings::DockMinimizeAnim::Genie => rf_win::dock::min_anim::Style::Genie,
+        crate::settings::DockMinimizeAnim::Scale => rf_win::dock::min_anim::Style::Scale,
+    };
+    rf_win::dock::min_anim::configure(style, prefs.position);
 }
 
 /// Opens one island window at the rectangle (device px). The window is a transparent pop-up that is not activated when shown; its
@@ -2974,6 +2993,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     super::look::set_follows_app_theme(prefs.app_theme);
     super::look::set_popup_no_glass(prefs.popup_no_glass);
     super::look::set_text_color(prefs.text_color);
+    configure_min_anim(&prefs);
     super::look::set_plain(prefs.effective_plain());
     super::thin::set_window_titles(prefs.window_titles);
     super::look::set_opacity(prefs.opacity);
@@ -3373,7 +3393,7 @@ mod tests {
     }
 
     fn prefs(reserve: bool, city: &str) -> Prefs {
-        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, hide_maximized: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, left_centre: None, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, opaque: false, window_titles: false, opacity: None, app_theme: false, theme_solid: false, popup_no_glass: false, radius: 24, edge_gap: 4, magnify: crate::settings::DockMagnify::Full, text_color: None, pins_main_only: false }
+        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, hide_maximized: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, left_centre: None, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, opaque: false, window_titles: false, opacity: None, app_theme: false, theme_solid: false, popup_no_glass: false, radius: 24, edge_gap: 4, magnify: crate::settings::DockMagnify::Full, minimize_anim: crate::settings::DockMinimizeAnim::Off, text_color: None, pins_main_only: false }
     }
 
     #[test]
